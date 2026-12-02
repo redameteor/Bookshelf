@@ -48,5 +48,9 @@ Route::middleware('auth')->group(function () {
     // お気に入り関連のルート
     Route::get('/favorites', [FavoriteController::class, 'index'])->name('favorites.index');
     Route::post('/books/{book}/favorite', [FavoriteController::class, 'toggle'])->name('favorites.toggle');
+    // マイ読書レポート
+    Route::get('/reports', [ReportController::class, 'index'])->name('reports.index');
+    // 読書計画
+    Route::get('/reading-plans', [ReadingPlanController::class, 'index'])->name('reading-plans.index');
 });
 Route::get('/books/{book}', [BookController::class, 'show'])->name('books.show');

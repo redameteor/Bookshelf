@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
     Route::get('/books', [BookController::class, 'index']);
+    Route::get('/books/isbn/{isbn}', [BookController::class, 'searchByIsbn']);
     Route::get('/books/{book}', [BookController::class, 'show']);
 
     Route::middleware('auth:sanctum')->group(function () {

@@ -12,7 +12,7 @@ class UpdateBookRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return true;
+        return $this->user() !== null; // ユーザーが認証されている場合のみ許可
     }
 
     /**
@@ -22,14 +22,15 @@ class UpdateBookRequest extends FormRequest
      */
     public function rules(): array
     {
+        $book = $this->route('book'); // ルートパラメータからBookモデルを取得
+        $bookId = is_object($book) ? $book->id : $book; // Bookモデルが存在する場合はIDを取得
         return [
-            //'user_id' => 'required|integer|exists:users,id',
             'title' => 'required|string|max:255',
             'author' => 'required|string|max:255',
-            'isbn' => ['nullable', 'string', 'digits:13', Rule::unique('books', 'isbn')->ignore($this->route('book')->id)],
+            'isbn' => ['nullable', 'string', 'digits:13', Rule::unique('books', 'isbn')->ignore($bookId)],
             'published_at' => 'nullable|date',
             'genre_ids' => 'required|array|min:1',
-            'genre_ids.*' => 'exists:genres,id',
+            'genre_ids.*' => 'integer|exists:genres,id',
             'image_url' => 'nullable|url|max:255',
             'description' => 'nullable|string|max:2000',
         ];
@@ -38,8 +39,6 @@ class UpdateBookRequest extends FormRequest
     public function messages(): array
     {
         return [
-            'user_id.required' => '登録者IDは必須です。',
-            'user_id.exists' => '指定された登録者は存在しません。',
             'title.required' => 'タイトルを入力してください。',
             'title.max' => 'タイトルは255文字以内で入力してください。',
             'author.required' => '著者名を入力してください。',
@@ -49,6 +48,7 @@ class UpdateBookRequest extends FormRequest
             'published_at.date' => '出版日は有効な日付である必要があります。',
             'genre_ids.required' => 'ジャンルは１つ以上選択してください。',
             'genre_ids.min' => 'ジャンルは１つ以上選択してください。',
+            'genre_ids.*.integer' => '選択されたジャンルは有効なIDである必要があります。',
             'genre_ids.*.exists' => '選択されたジャンルが存在しません。',
             'image_url.url' => '画像URLは有効なURL形式である必要があります。',
             'image_url.max' => '画像URLの長さは255文字以内にしてください。',

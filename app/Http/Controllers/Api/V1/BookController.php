@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Services\GoogleBooksService;
+use Illuminate\Http\JsonResponse;
 use App\Http\Requests\Api\V1\StoreBookRequest;
 use App\Http\Requests\Api\V1\UpdateBookRequest;
 use App\Http\Requests\Api\V1\SearchBookRequest;
@@ -12,6 +14,9 @@ use Illuminate\Http\Request;
 
 class BookController extends Controller
 {
+    public function __construct(
+        private readonly GoogleBooksService $googleBooksService
+    ) {}
     // 書籍一覧の取得
     public function index(SearchBookRequest $request)
     {
@@ -35,10 +40,29 @@ class BookController extends Controller
             });
         }
 
-        // 1ページあたりの件数
-        $perPage = $request->input('per_page', 20);
+        //　並び替え
+        $sort = $request->input('sort', 'latest'); // デフォルトは最新順
 
-        $books = $query->latest()->paginate($perPage);
+        match ($sort) {
+            'oldest' => $query
+                ->orderBy('created_at', 'asc')
+                ->orderBy('id', 'asc'),
+            'title' => $query
+                ->orderBy('title', 'asc')
+                ->orderBy('id', 'asc'),
+            'rating' => $query
+                ->orderByRaw('reviews_avg_rating IS NULL ASC')
+                ->orderByDesc('reviews_avg_rating')
+                ->orderByDesc('id'),
+            default => $query
+                ->orderBy('created_at', 'desc')
+                ->orderByDesc('id'),
+        };
+
+        // 1ページあたりの件数
+        $perPage = (int) $request->input('per_page', 20);
+
+        $books = $query->paginate($perPage);
 
         return BookResource::collection($books);
     }
@@ -56,9 +80,11 @@ class BookController extends Controller
     // 新規書籍の登録
     public function store(StoreBookRequest $request)
     {
+        $this->authorize('create', Book::class);
+
         $validated = $request->validated();
         
-        $validated['user_id'] = 1;
+        $validated['user_id'] = $request->user()->id; // 認証ユーザーのIDを設定
 
         $genreIds = $validated['genre_ids'] ?? [];
         unset($validated['genre_ids']);
@@ -80,11 +106,7 @@ class BookController extends Controller
     // 書籍情報の更新
     public function update(UpdateBookRequest $request, Book $book)
     {
-        /*if ($book->user_id !== $request->user()->id) {
-            return response()->json([
-                'message' => 'この書籍を更新する権限がありません。',
-            ], 403);
-        }*/
+        $this->authorize('update', $book);
 
         $validated = $request->validated();
         $genreIds = $validated['genre_ids'] ?? [];
@@ -106,13 +128,30 @@ class BookController extends Controller
     // 書籍の削除
     public function destroy(Request $request, Book $book)
     {
-        /*if ($book->user_id !== $request->user()->id) {
-            return response()->json([
-                'message' => 'この書籍を削除する権限がありません。',
-            ], 403);
-        }*/
+        $this->authorize('delete', $book);
+
         $book->delete();
 
-        return response()->json(['message' => '書籍が削除されました。'], 204);
+        return response()->noContent();
+    }
+
+    // ISBNによる書籍検索
+    public function searchByIsbn(string $isbn): JsonResponse
+    {
+        $normalizedIsbn = preg_replace('/[^0-9]/', '', $isbn);
+
+        if (preg_match('/^\d{13}$/', $normalizedIsbn) !== 1) {
+            return response()->json([
+                'message' => 'ISBNは13桁の数字で入力してください。'], 422);
+        }
+
+        $bookData = $this->googleBooksService->findByIsbn($normalizedIsbn);
+
+        if ($bookData === null) {
+            return response()->json([
+                'message' => '指定された書籍は見つかりませんでした。'], 404);
+        }
+
+        return response()->json($bookData);
     }
 }

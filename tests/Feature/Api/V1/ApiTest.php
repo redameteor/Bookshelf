@@ -7,6 +7,7 @@ use App\Models\Genre;
 use App\Models\Review;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class BookApiTest extends TestCase
@@ -23,7 +24,7 @@ class BookApiTest extends TestCase
 
         $otherBook = Book::factory()->create(['title' => '住みにごり', 'author' => 'たかたけし']);
 
-        $response = $this->getJson('/api/v1/books?keyword=Laravel&genre=' . $genre->id);
+        $response = $this->getJson('/api/v1/books?keyword=Laravel&genre_id=' . $genre->id);
 
         $response->assertStatus(200)
             ->assertJsonCount(1, 'data')
@@ -62,29 +63,106 @@ class BookApiTest extends TestCase
         $response->assertStatus(404);
     }
 
+    // 未認証ユーザーは書き込み系APIで401が返る
+    public function test_unauthenticated_user_cannot_create_update_delete_books(): void
+    {
+        $owner = User::factory()->create();
+        $genre = Genre::factory()->create();
+        $book = Book::factory()->create(['user_id' => $owner->id]);
+
+        $this->postJson('/api/v1/books', [
+            'title' => 'テスト書籍',
+            'author' => 'テスト著者',
+            'genre_ids' => [$genre->id],
+        ])->assertStatus(401);
+
+        $this->putJson("/api/v1/books/{$book->id}", [
+            'title' => '更新書籍',
+            'author' => '更新著者',
+            'genre_ids' => [$genre->id],
+        ])->assertStatus(401);
+
+        $this->deleteJson("/api/v1/books/{$book->id}")->assertStatus(401);
+    }
+
+    // 他人の書籍は更新・削除できず403が返る
+    public function test_other_users_cannot_update_or_delete_books(): void
+    {
+        $owner = User::factory()->create();
+        $otherUser = User::factory()->create();
+        $genre = Genre::factory()->create();
+        $book = Book::factory()->create([
+            'user_id' => $owner->id,
+            'title' => '元のタイトル',
+            ]);
+
+        Sanctum::actingAs($otherUser);
+
+        $this->putJson("/api/v1/books/{$book->id}", [
+            'title' => '更新書籍',
+            'author' => '更新著者',
+            'genre_ids' => [$genre->id],
+        ])->assertStatus(403);
+
+        $this->deleteJson("/api/v1/books/{$book->id}")->assertStatus(403);
+
+        $this->assertDatabaseHas('books', [
+            'id' => $book->id,
+            'title' => '元のタイトル',
+            ]);
+    }
+
+    // 認証済み書籍を登録でき201と作成者user_idが保存される
+    public function test_authenticated_user_can_create_book_and_user_id_is_saved(): void
+    {
+        $user = User::factory()->create();
+        $genre = Genre::factory()->create();
+
+        Sanctum::actingAs($user);
+
+        $response = $this->postJson('/api/v1/books', [
+            'title' => '新規書籍',
+            'author' => '著者名',
+            'isbn' => '1234567890111',
+            'genre_ids' => [$genre->id],
+        ]);
+
+        $response->assertStatus(201)
+            ->assertJsonFragment(['title' => '新規書籍']);
+
+        $this->assertDatabaseHas('books', [
+            'title' => '新規書籍',
+            'user_id' => $user->id,
+        ]);
+    }
+
+
     // バリデーションエラー時に422が返る（登録時）
     public function test_returns_422_on_book_creation_validation_error(): void
     {
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)->postJson('/api/v1/books', [
+        Sanctum::actingAs($user);
+
+        $response = $this->postJson('/api/v1/books', [
             'title' => '',
             'author' => '著者名',
             'isbn' => 'invalid-isbn',
         ]);
 
         $response->assertStatus(422)
-            ->assertJsonValidationErrors(['title', 'isbn']);
+            ->assertJsonValidationErrors(['title', 'isbn', 'genre_ids']);
     }
 
     // バリデーションエラー時に422が返る（更新時）
     public function test_returns_422_on_book_update_validation_error(): void
     {
-        // 条件：必須項目の欠如による更新エラー
         $user = User::factory()->create();
-        $book = Book::factory()->create();
+        $book = Book::factory()->create(['user_id' => $user->id]);
 
-        $response = $this->actingAs($user)->putJson("/api/v1/books/{$book->id}", [
+        Sanctum::actingAs($user);
+
+        $response = $this->putJson("/api/v1/books/{$book->id}", [
             'title' => '',
         ]);
 
@@ -96,14 +174,16 @@ class BookApiTest extends TestCase
     public function test_cascade_deletion_deletes_related_data_when_book_is_deleted(): void
     {
         $user = User::factory()->create();
-        $book = Book::factory()->create();
+        $book = Book::factory()->create(['user_id' => $user->id]);
         $genre = Genre::factory()->create();
 
         $book->genres()->attach($genre);
         $review = Review::factory()->create(['book_id' => $book->id, 'user_id' => $user->id]);
         $book->favorites()->create(['user_id' => $user->id]);
 
-        $response = $this->actingAs($user)->deleteJson("/api/v1/books/{$book->id}");
+        Sanctum::actingAs($user);
+
+        $response = $this->deleteJson("/api/v1/books/{$book->id}");
 
         $response->assertStatus(204);
 
@@ -115,4 +195,4 @@ class BookApiTest extends TestCase
         // ジャンル自体は削除されない
         $this->assertDatabaseHas('genres', ['id' => $genre->id]);
     }
-}
+}  
